@@ -1,324 +1,299 @@
 # Hybrid Music Recommendation & Discovery System
 
-A hybrid music recommendation system built on the [Free Music Archive (FMA)](https://github.com/mdeff/fma) dataset, exploring how audio-based representations and collaborative filtering can improve personalized music discovery, particularly for tracks with limited listening history.
+A research-oriented music recommendation prototype built on the [Free Music Archive (FMA)](https://github.com/mdeff/fma) dataset. It combines direct audio-feature extraction, exact vector retrieval, synthetic-feedback collaborative filtering, and user-controlled novelty to study the trade-off between recommendation relevance and music discovery.
 
-**Research Focus:** Recommendation Systems · Music Information Retrieval · Hybrid Recommendation · Long-Tail Discovery · Serendipitous Recommendation · User-Controlled Exploration
+**Research areas:** Music Information Retrieval · Recommender Systems · Hybrid Ranking · Item Cold Start · Long-Tail Exposure · User-Controlled Exploration
 
----
+> **Current implementation:** A working research prototype with direct audio-feature extraction, exact vector retrieval, validation-guided collaborative ranking, user-controlled exploration, and a local FastAPI interface. The current interaction experiments use a controlled synthetic-feedback dataset; real-listener evaluation is a planned next research stage.
 
-## Motivation
+## At a glance
 
-Conventional music recommendation systems often rely heavily on historical user interactions to predict listening preferences. While effective for established listening patterns, these approaches can struggle with less-exposed music, unfamiliar artists and niche genres.
+| Component | Current implementation |
+|---|---|
+| Dataset | FMA Small; 8,000 metadata tracks across 8 top-level genres |
+| Audio representation | 7,997 usable direct-Librosa feature vectors; 45 dimensions each |
+| User-feedback data | 500 simulated users; 14,993 synthetic interactions |
+| Collaborative model | TruncatedSVD; 20 factors selected through inner validation |
+| Audio retrieval | FAISS `IndexFlatIP`; exact search over L2-normalized vectors |
+| Hybrid ranking | Percentile rank fusion, metadata-derived popularity novelty, CF-only fallback for tracks without audio |
+| Interface | Local FastAPI application with browser-based Music Discovery UI |
 
-Tracks with limited interaction history may receive insufficient exposure despite being acoustically relevant to particular listeners.
+## Why this project?
 
-This project explores a complementary approach: combining **audio-based content representations with collaborative filtering** to support personalized recommendations while investigating the trade-off between relevance and music discovery.
+Collaborative filtering can learn useful preference patterns from interaction histories, but tracks with little or no interaction data can be difficult to recommend. Audio content provides a second signal that can help retrieve acoustically related tracks independently of a track's listening history.
 
-The broader motivation is to move beyond simply predicting what users are likely to consume and investigate how recommendation systems can facilitate meaningful, user-controlled discovery.
+This project investigates how those signals can be combined, how recommendations change when novelty is introduced, and how users can control the balance between familiarity and discovery. It treats relevance and discovery as separate evaluation dimensions rather than assuming that a more diverse list is automatically a better one.
 
-## The Problem
+## Dataset and experimental data
 
-Traditional collaborative filtering presents several challenges:
+The project uses the [`fma_small`](https://github.com/mdeff/fma) subset. The full FMA metadata collection contains 106,574 tracks; the working FMA Small catalogue contains 8,000 tracks and 8 top-level genres.
 
-- **Cold-start problem:** New or less-exposed tracks have insufficient interaction data.
-- **Popularity bias:** Frequently interacted-with tracks can dominate recommendation lists.
-- **Long-tail discovery:** Music from independent artists and niche genres can remain underrepresented.
-- **Limited personalization:** Listening history alone may not capture the acoustic characteristics or evolving preferences of a listener.
-
-This project investigates how content-based retrieval can complement collaborative filtering to address these challenges.
-
-## Research Objectives
-
-- Develop a hybrid recommendation framework combining content-based and collaborative signals.
-- Investigate cold-start handling for tracks without interaction history.
-- Explore relative popularity bias, catalogue exposure and recommendation diversity.
-- Study the relationship between musical similarity and learned user preferences.
-- Investigate serendipitous recommendation through adjustable similarity-versus-exploration controls.
-
----
-
-## Dataset
-
-**[Free Music Archive (FMA)](https://github.com/mdeff/fma)**
-
-The FMA dataset provides music tracks, genre labels, metadata and audio material suitable for music information retrieval experiments.
-
-- Full FMA metadata collection: 106,574 tracks.
-- Subset used: `fma_small`
-- Selected catalogue: 8,000 tracks across 8 balanced top-level genres.
-
-### Current Experimental Dataset
+### Current data snapshot
 
 | Characteristic | Value |
 |---|---:|
-| Metadata catalogue | 8,000 tracks |
-| Usable direct-Librosa audio vectors | 7,997 (45 dimensions each) |
+| FMA Small metadata catalogue | 8,000 tracks |
+| Usable direct-Librosa audio vectors | 7,997 × 45 |
+| Audio feature coverage | 99.9625% |
 | Top-level genres | 8 |
 | Simulated users | 500 |
-| Tracks represented in interaction matrix | 6,605 |
 | Synthetic user-track interactions | 14,993 |
-| User-item matrix | 500 × 6,605; 99.55% sparse |
+| Tracks represented in synthetic interaction history | 6,605 |
+| Phase 1 user-item matrix | 500 × 6,605; 99.55% sparse |
+| Item-cold tracks in the synthetic history | 1,395 |
 
-Three source MP3s (track IDs `99134`, `108925` and `133297`) are malformed in the distributed FMA Small archive and cannot be decoded. They remain in the metadata catalogue and are explicitly recorded in the audio-exclusion report; no artificial audio vectors are created for them. Audio feature coverage is 99.9625%.
+Three source MP3 files (FMA track IDs `99134`, `108925`, and `133297`) are present in the metadata catalogue but cannot be decoded by the extraction pipeline. They are explicitly recorded as audio-unavailable; no artificial audio vectors are generated for them. They remain in the metadata and collaborative-filtering catalogue, and the API/recommender uses a CF-only fallback when an item has no audio vector.
 
-The collaborative filtering experiments use simulated user interaction histories rather than actual FMA listening histories. This provides a controlled environment for developing and testing the recommendation pipeline, but does not establish real-listener performance. The FMA metadata also includes EchoNest descriptors for 1,294 tracks (16.2% coverage); these partial descriptors are not part of the main 45-dimensional retrieval representation.
+All 14,993 user-track interactions are simulated using a genre-preference procedure. They are useful for controlled pipeline development and evaluation, but they do **not** represent observed listening behaviour or establish real-user recommendation quality.
 
-FMA Small contains no tracks below the project's absolute threshold of 100 recorded listens. Popularity-aware experiments therefore use **relative popularity tiers within FMA Small**; the low-popularity tier must not be interpreted as tracks with fewer than 100 listens.
+The project uses relative popularity tiers within FMA Small. The current split is 1,600 low-, 4,799 mid-, and 1,601 high-popularity tracks. **No FMA Small tracks fall below the absolute threshold of 100 recorded listens**, so “low popularity” in this project must not be interpreted as “fewer than 100 listens.” The full FMA metadata does contain tracks below that threshold, but they are not present in this FMA Small working subset. EchoNest descriptors are available for 1,294 FMA Small tracks (16.2% coverage) and are not used in the main 45-dimensional audio representation.
 
----
+## System pipeline
 
-## System Architecture & Tech Stack
+### 1. Data preparation and synthetic interaction generation
 
-### 1. Audio Feature Extraction
+The Phase 1 notebook loads and validates FMA metadata, builds the 8,000-track working catalogue, creates relative-popularity metadata, and generates synthetic user histories. It records explicit exclusions for the three unavailable audio files and saves a Phase 1 manifest alongside the processed artifacts.
 
-Musical representations are extracted directly from FMA Small MP3 files using **Librosa 0.11.0**, producing 45-dimensional track-level feature vectors.
+### 2. Direct audio-feature extraction
 
-Features include:
+Audio features are extracted from the FMA Small MP3 files using **Librosa 0.11.0**. Each usable track is represented by 45 dimensions:
 
-- Mel-Frequency Cepstral Coefficients (MFCC): 20 dimensions.
-- Chroma CENS: 12 dimensions.
-- Spectral contrast: 7 dimensions.
-- Tonnetz: 6 dimensions.
-
-The four feature families are standardized and balanced before L2 normalization for cosine-similarity retrieval. Extraction uses checkpoints so successful tracks do not need to be reprocessed after interruption.
-
-**Technologies:** Python, Librosa, NumPy, Pandas
-
-### 2. Content-Based Recommendation
-
-Content-based retrieval identifies tracks with similar acoustic descriptors through family-balanced feature representations and cosine similarity.
-
-This provides a recommendation pathway that does not depend exclusively on historical user interactions and can surface audio-eligible tracks without collaborative interaction history.
-
-**Technologies:** Scikit-learn, NumPy, FAISS, Cosine Similarity
-
-### 3. Collaborative Filtering
-
-An implicit user-track interaction matrix is constructed using 500 simulated user profiles and 14,993 synthetic interactions. A per-user holdout separates training interactions from evaluation interactions.
-
-Truncated Singular Value Decomposition (SVD) is used to learn 50-dimensional latent representations of users and tracks.
-
-| Component | Dimensions / value |
+| Feature family | Dimensions |
 |---|---:|
-| User latent matrix | 500 × 50 |
-| Track latent matrix | 8,000 × 50 |
-| Latent factors | 50 |
-| Training interactions | 12,005 |
-| Held-out interactions | 2,988 |
+| MFCC | 20 |
+| Chroma CENS | 12 |
+| Spectral contrast | 7 |
+| Tonnetz | 6 |
+| **Total** | **45** |
 
-For held-out evaluation, SVD is fitted on the 12,005 training interactions only; the separate serving factors are refitted using the available synthetic interaction history after the evaluation configuration is fixed. The collaborative filtering candidate catalogue includes all 8,000 metadata tracks, including the three tracks without usable audio vectors.
+Each feature family is standardized independently, scaled to balance its contribution, concatenated, and L2-normalized. The notebook includes checkpointing and a reproducibility spot-check: 25 sampled tracks were re-extracted with a reported maximum absolute difference of 0.
 
-**Technologies:** Python, Pandas, NumPy, SciPy, Scikit-learn, TruncatedSVD
+### 3. Exact audio retrieval with FAISS
 
-### 4. Vector Search & Retrieval
+The audio retrieval index contains 7,997 eligible tracks. It uses FAISS `IndexFlatIP` over L2-normalized 45-dimensional vectors. For these normalized vectors, inner product is equivalent to cosine similarity. `IndexFlatIP` performs **exact exhaustive search**; it is not an approximate-nearest-neighbour index.
 
-FAISS indexes the 45-dimensional, L2-normalized audio representations for exact similarity search.
+The ordered track-ID array is persisted separately so that FAISS result positions can be mapped back to FMA track IDs.
 
-Current implementation includes:
+### 4. Collaborative filtering and validation-based rank selection
 
-- Audio feature index containing 7,997 eligible tracks.
-- `IndexFlatIP` for exact inner-product search.
-- A persisted ordered track-ID array to map FAISS result positions back to FMA track IDs.
+The synthetic user-item data is split per user into 12,005 outer-training interactions and 2,988 held-out interactions. A second 2,413-interaction validation split is carved out of the outer-training partition. The outer test is kept out of SVD-rank, audio-weight, and discovery-setting selection.
 
-For L2-normalized vectors, inner-product similarity is equivalent to cosine similarity. `IndexFlatIP` performs exact search; it is **not** an approximate-nearest-neighbour index.
+TruncatedSVD rank candidates are `[20, 35, 50, 65, 80]`. The current notebook selects **20 factors** using CF-only inner-validation NDCG@10. Audio-weight candidates are then evaluated at that selected rank, with separate relevance-oriented and discovery-constrained selection criteria. For this run, the validation procedure retains an audio weight of `0.0` and a default exploration value of `0.0`; a separate `0.20` exploration setting is also evaluated to examine how stronger novelty emphasis changes the recommendation profile.
 
-**Technologies:** FAISS, NumPy, Vector Representations
+### 5. Hybrid ranking and cold-start handling
 
-### 5. Hybrid Recommendation & Cold-Start Handling
+The recommendation pipeline supports:
 
-The recommendation workflow brings together content-based retrieval and collaborative filtering.
+1. Audio-similar candidate retrieval for a valid audio-indexed seed track.
+2. Personalized collaborative-filtering scores for synthetic users.
+3. Percentile-based ranking fusion between CF and audio-profile scores.
+4. A metadata-derived novelty component based on relative popularity.
+5. CF-only fallback for catalogue items without usable audio vectors.
 
-The current routing strategy is:
+The browser interface exposes similarity-versus-exploration and personalized recommendation controls. Ranking scores are relative ranking values, not probabilities that a listener will like a track.
 
-1. Generate audio-similar candidates for a valid seed track.
-2. Generate personalized candidates using collaborative filtering from a user's synthetic interaction history.
-3. Combine collaborative and audio-profile ranking signals through percentile-based rank fusion, with a separate novelty component.
-4. Use audio-based signals for interaction-cold items where audio is available, and CF-only fallback for the three catalogue tracks without usable audio vectors.
+### 6. User-factor analysis and API
 
-An adjustable **Explore vs Similar** mechanism lets users trade acoustic similarity against relative popularity-based novelty. The personalized interface also exposes collaborative-versus-audio weighting and a separate exploration control.
+The Phase 3 notebook performs KMeans-based analysis of SVD user factors and validates the saved Phase 1/2 artifacts. The Phase 3/4 notebook output records 18 static release checks as passing, including catalogue alignment, FAISS/index alignment, listened-track exclusion, finite recommendation scores, cluster coverage, manifest configuration, and API source/route checks. Static notebook checks do not replace an HTTP runtime test.
 
-**Research direction:** Hybrid personalization, item cold-start handling, relative long-tail exposure and user-controlled relevance–discovery trade-offs.
+The FastAPI application provides a local browser interface, health and catalogue endpoints, CSV exports, similar-track retrieval, and personalized recommendations. It loads saved artifacts from `data/processed/`; it does not depend on an active notebook kernel.
 
-### 6. API Integration
+## Evaluation results
 
-A local FastAPI application exposes health, catalogue, similar-track and personalized recommendation endpoints. A browser-based Music Discovery interface provides track search, valid seed selection, recommendation controls and result tables.
+The project reports audio-retrieval and synthetic-interaction evaluation separately. These numbers answer different questions and should not be combined into a single claim of recommendation quality.
 
-The API uses saved Phase 1 and Phase 2 artifacts; it does not require the notebook kernel to remain active. Public deployment is not yet claimed.
+### Audio-retrieval holdout
 
-**Technologies:** FastAPI, Pydantic, Uvicorn, HTML/CSS/JavaScript
-
----
-
-## Experimental Results
-
-### Audio Retrieval
-
-The audio retrieval evaluation uses 6,397 reference tracks and 1,600 held-out query tracks. Reference and query IDs do not overlap; preprocessing is fitted on the reference set. Top-level genre agreement is used as a broad-label proxy, not as ground-truth musical similarity.
+The audio evaluation uses 6,397 reference tracks and 1,600 held-out query tracks. Reference and query track IDs do not overlap, and feature-family scalers are fitted on the reference tracks only. Top-level genre agreement is used as a broad-label proxy, **not** as ground-truth musical similarity.
 
 | Metric | Result |
 |---|---:|
-| Genre Precision@10 proxy | 0.3036 (30.36%) |
-| Random expected genre precision | 0.1250 (12.50%) |
-| Genre precision lift over random | 2.429× |
-| Retrieval catalogue coverage | 78.99% |
+| Genre Precision@10 proxy | 30.36% |
+| Random expected genre precision | 12.50% |
+| Lift over random expectation | 2.429× |
+| Reference-catalogue retrieval coverage | 78.99% |
 | Mean intra-list diversity | 0.3723 |
-| Maximum FAISS vs NumPy score difference | 0.0 |
+| Maximum FAISS vs. NumPy exact-score difference | 0.0 |
 
-The retrieval result indicates broad genre coherence above the random expectation. It does not by itself prove that users perceive the returned tracks as musically similar. FAISS scores matched the independent NumPy exact-score calculation in the reported test.
+The result shows genre-label coherence above the random expectation in this split. It does not establish that listeners perceive the retrieved tracks as musically similar.
 
-### Collaborative Filtering
+### Held-out synthetic-interaction evaluation
 
-The current CF evaluation uses 12,005 training interactions and 2,988 held-out interactions across 500 synthetic users. The 50-factor SVD model is fitted using training interactions only.
+The outer test contains 2,988 held-out synthetic interactions across 500 users. Metrics are reported at top 10. The validation procedure selected 20 SVD factors and an audio weight of `0.0` for the primary configuration. A fixed-weight reference and a separate exploration setting are included to make the relevance–discovery trade-off visible under alternative ranking choices.
 
-| Component | Shape |
-|---|---:|
-| User factors | 500 × 50 |
-| Item factors | 8,000 × 50 |
-| Training interaction matrix | 500 × 8,000 |
+| Method | Precision@10 | Recall@10 | NDCG@10 | Catalogue coverage |
+|---|---:|---:|---:|---:|
+| Collaborative SVD baseline | 0.00240 | 0.004041 | 0.003592 | 6.06% |
+| Validation-selected rank fusion (audio weight 0.0) | 0.00240 | 0.004041 | 0.003592 | 6.06% |
+| Fixed 0.50 audio-weight reference | 0.00260 | 0.005125 | 0.004540 | 17.79% |
+| Exploration comparison (exploration 0.20) | 0.00160 | 0.003186 | 0.002656 | 3.13% |
+| Expected random baseline | 0.00075 | 0.001254 | 0.001011 | — |
 
-### Hybrid and Baseline Recommendation Evaluation
+The validation-selected configuration is retained as the primary result because rank and weight selection were completed on the inner validation partition, while the outer test remained untouched. The fixed 0.50 reference provides a useful comparison: in this particular split it returns stronger relevance metrics and broader catalogue coverage. The exploration 0.20 setting shifts the top-10 lists toward the relative low-popularity tier (99.84% in this run), illustrating how a stronger novelty preference changes the balance of the results. These are preliminary measurements from one held-out synthetic-interaction split; repeated-split analysis is the next step for assessing how consistently the patterns hold.
 
-Current held-out synthetic-interaction results at top 10:
+The collaborative-filtering metrics measure recovery of held-out **synthetic** interactions. They are useful for controlled comparisons during development; evaluation with real listening histories and human feedback remains future work.
 
-| Metric | Collaborative SVD | Hybrid rank fusion |
-|---|---:|---:|
-| Precision@10 | 0.00240 | 0.00200 |
-| Recall@10 | 0.004255 | 0.003802 |
-| NDCG@10 | 0.003990 | 0.003390 |
+## Technology stack
 
-The hybrid model does **not** currently outperform SVD on held-out relevance metrics. It does, however, increase catalogue coverage from 12.94% to 22.53% (+74.1% relative), increase mean distinct genres per top-10 list from 2.696 to 3.734 (+38.5%), and increase the relative low-popularity share from 12.42% to 13.88% (+1.46 percentage points). The hybrid's low-popularity share remains below the tier's 20% share of the FMA Small catalogue. This indicates a relevance–discovery trade-off rather than an across-the-board accuracy improvement.
-
-The expected random baseline has Precision@10 of 0.00075 and Recall@10 of 0.001254 in the reported evaluation. Collaborative SVD and hybrid results are above these expectations, but the absolute values remain low. All collaborative evaluation figures are based on synthetic interactions and must not be interpreted as validated real-world recommendation performance.
-
-### Example Recommendation Output
-
-The local interface supports:
-
-- Similar-track retrieval from a valid audio-indexed seed track.
-- A user-controlled Explore vs Similar slider for audio retrieval.
-- Personalized recommendations for synthetic users.
-- Separate collaborative-versus-audio and relevance-versus-exploration controls.
-
-The displayed recommendation scores are ranking scores or percentiles, not probabilities that a listener will like a track.
-
----
-
-## Complete Technology Stack
-
-| Category | Technologies |
+| Area | Technologies |
 |---|---|
-| Programming Language | Python |
-| Data Processing | Pandas, NumPy |
-| Audio Analysis | Librosa 0.11.0 |
-| Machine Learning | Scikit-learn, SciPy |
-| Recommendation Algorithms | Content-Based Retrieval, Collaborative Filtering, TruncatedSVD, Hybrid Rank Fusion |
-| Audio Representation | 45-D MFCC, Chroma CENS, Spectral Contrast and Tonnetz features |
-| Vector Search | FAISS `IndexFlatIP` |
-| Similarity and Ranking | Cosine Similarity, Percentile Rank Fusion, Popularity-Based Novelty |
-| API & Interface | FastAPI, Pydantic, Uvicorn, HTML, CSS, JavaScript |
-| Development Environment | Jupyter Notebook, VS Code |
-| Version Control | Git, GitHub |
+| Language | Python |
+| Data processing | Pandas, NumPy, SciPy |
+| Audio analysis | Librosa 0.11.0, SoundFile |
+| Machine learning | Scikit-learn, TruncatedSVD, KMeans |
+| Vector retrieval | FAISS `IndexFlatIP` |
+| Ranking | Cosine similarity, percentile rank fusion, metadata-based novelty |
+| API | FastAPI, Pydantic, Uvicorn |
+| Testing | FastAPI TestClient / HTTP smoke test |
+| Development | Jupyter Notebook, VS Code, Git, GitHub |
 
----
+## Repository structure
 
-## Installation & Setup
-
-Clone the repository:
-
-```bash
-git clone https://github.com/prnvoid/hybrid-music-recommendation-system.git
-
-cd hybrid-music-recommendation-system
+```text
+.
+├── api/
+│   ├── __init__.py
+│   └── main.py
+├── notebooks/
+│   ├── 01_dataset_exploration.ipynb
+│   └── 3_collaborative_filtering.ipynb
+├── requirements-api.txt
+├── smoke_test.py
+├── utils.py
+├── README.md
+├── .gitignore
+├── obscure track percentage.png
+├── track popularity distr.png
+└── user interaction matrix.png
 ```
 
-Create a virtual environment:
+The FMA audio, raw metadata archives, processed CSVs, feature arrays, FAISS index, and fitted model artifacts are not stored in Git. They must be downloaded or regenerated locally. The `.gitignore` excludes the large data and generated model files.
+
+## Setup
+
+### 1. Get the dataset
+
+Download the official FMA metadata and FMA Small audio subset from the [FMA dataset repository](https://github.com/mdeff/fma) and extract them into the expected `data/` layout. The audio archive requires several gigabytes of storage. Install FFmpeg and make it available on `PATH` if your environment needs it for MP3 decoding.
+
+The notebooks use a configurable `PROJECT_ROOT`. Set that path in the notebook configuration cells to the directory that contains the `data/` folder (and the generated `reports/` directory).
+
+### 2. Install notebook dependencies
+
+Create and activate a Python virtual environment, then install the notebook stack. For example:
 
 ```bash
-python -m venv venv
-```
+python -m venv .venv
 
-Activate the environment:
-
-```bash
-# Windows
-venv\Scripts\activate
+# Windows Command Prompt
+.venv\Scripts\activate
 
 # Linux / macOS
-source venv/bin/activate
+source .venv/bin/activate
+
+python -m pip install numpy pandas scipy scikit-learn joblib matplotlib seaborn librosa==0.11.0 soundfile faiss-cpu==1.16.0 jupyter ipykernel
 ```
 
-Install dependencies:
+Run the notebooks in order:
+
+1. `notebooks/01_dataset_exploration.ipynb` — Phase 1 data foundation, feature extraction, audio retrieval, and Phase 2 validation/evaluation artifacts.
+2. `notebooks/3_collaborative_filtering.ipynb` — Phase 3 user-factor analysis and Phase 3/4 artifact and API alignment checks.
+
+Complete the relevant notebook cells to create the processed files and manifests before starting the API.
+
+### 3. Install API dependencies
+
+The repository's `requirements-api.txt` is specifically for the FastAPI application and its runtime dependencies:
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements-api.txt
 ```
 
-## Download the Dataset
+It pins `faiss-cpu==1.16.0` to match the current notebook/API configuration.
 
-### FMA Metadata
+### 4. Point the API to your processed data
+
+The API expects a directory structure containing `data/processed/`. Set `MUSIC_RECOMMENDER_ROOT` to the **parent directory that contains `data/`**, not to the `api/` folder. This same variable is used by the smoke test.
+
+Windows Command Prompt example (replace the path with your own data root):
+
+```cmd
+set "MUSIC_RECOMMENDER_ROOT=C:\path\to\your\project-data-root"
+```
+
+Linux / macOS example:
 
 ```bash
-wget https://os.unil.cloud.switch.ch/fma/fma_metadata.zip
-
-unzip fma_metadata.zip -d data/
+export MUSIC_RECOMMENDER_ROOT="/path/to/your/project-data-root"
 ```
 
-### FMA Small Audio Subset
+The API source has a Windows development-path fallback, so setting this variable is recommended when running from another machine or a different folder layout.
+
+### 5. Run the HTTP smoke test
+
+After the dataset and processed Phase 1/2 artifacts are present and the environment variable is set, run:
 
 ```bash
-wget https://os.unil.cloud.switch.ch/fma/fma_small.zip
-
-unzip fma_small.zip -d data/
+python smoke_test.py
 ```
 
-The audio subset requires several gigabytes of storage. FFmpeg should be installed and available on `PATH` for decoding MP3 files that cannot be read by the SoundFile backend.
+The smoke test uses FastAPI's `TestClient` and does not require starting a separate Uvicorn process. It checks health/artifact loading, the homepage, catalogue and search endpoints, CSV exports, track/user details, recommendation behaviour, FAISS similar-track retrieval, and error handling. A successful Python syntax check alone is not a substitute for this runtime test.
 
-Dataset documentation: https://github.com/mdeff/fma
+### 6. Start the local API and browser interface
 
-### Run the local API and interface
-
-From the repository root, start the FastAPI application:
+From the repository root:
 
 ```bash
 python -m uvicorn api.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000/` for the Music Discovery interface and `http://127.0.0.1:8000/docs` for API documentation. The API expects the saved Phase 1 and Phase 2 artifacts under `data/processed/`.
+Open:
+
+- Music Discovery interface: <http://127.0.0.1:8000/>
+- API health: <http://127.0.0.1:8000/health>
+- Interactive API documentation: <http://127.0.0.1:8000/docs>
+
+## Useful API routes
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/health` | Runtime and loaded-artifact status |
+| `GET` | `/catalogue/summary` | Catalogue and model summary |
+| `GET` | `/catalogue/tracks` | Browse metadata catalogue |
+| `GET` | `/catalogue/audio-tracks` | Browse audio-indexed tracks |
+| `GET` | `/catalogue/tracks/search` | Search the metadata catalogue |
+| `GET` | `/catalogue/audio-tracks/search` | Search audio-eligible tracks |
+| `GET` | `/catalogue/users` | Browse synthetic users |
+| `POST` | `/recommend` | Personalized synthetic-user recommendations |
+| `GET` | `/similar/{track_id}` | Exact audio-similarity retrieval |
+
+The API also exposes track/user detail routes and CSV exports for users, metadata tracks, and audio-indexed tracks.
+
+## Roadmap
+
+- [x] Phase 1 — FMA catalogue preparation, metadata validation, synthetic interaction generation, and direct audio-feature extraction.
+- [x] Phase 2 — Family-balanced 45-D audio representation, exact FAISS retrieval, nested validation, and preliminary held-out evaluation.
+- [x] Phase 3 — TruncatedSVD collaborative filtering and user-factor clustering.
+- [x] Phase 4 — Saved-artifact validation and local FastAPI/browser-interface integration.
+- [x] Hybrid ranking, relative-popularity novelty controls, and unavailable-audio fallback.
+- [x] Repeated-seed and repeated-split robustness evaluation of the current selected configuration.
+- [ ] More complete cold-start and long-tail exposure analysis.
+- [ ] Human-centered listening study with real participants.
+- [ ] Public deployment and deployment-level monitoring.
+
+## Next research steps
+
+The current prototype establishes a reproducible pipeline for comparing audio retrieval, collaborative ranking, and discovery-oriented ranking choices. The next stage will extend the evaluation along several complementary dimensions:
+
+1. **Robustness:** repeat the held-out experiments across additional seeds and splits, and report variability alongside point estimates.
+2. **Real listening behaviour:** evaluate with a suitable real interaction dataset or a small human-centered listening study.
+3. **Perceptual relevance:** complement genre-label agreement with listening-based judgments of musical similarity.
+4. **Long-tail exposure:** extend popularity analysis beyond relative tiers within FMA Small, while keeping subset-relative and absolute popularity definitions distinct.
+5. **Discovery controls:** investigate how user-selected exploration settings affect relevance, catalogue coverage, and perceived usefulness.
+6. **Deployment:** package the locally generated artifacts and API for a reproducible hosted demonstration once the runtime and infrastructure requirements are addressed.
+
+These directions build on the current working implementation and provide a path from controlled experiments toward more robust, listener-centered evaluation.
 
 ---
 
-## Development Roadmap
-
-- [x] Phase 1 — FMA dataset loading, preprocessing, exploratory analysis and synthetic interaction generation.
-- [x] Phase 2 — Direct 45-D Librosa feature extraction, audio validation and content-based similarity.
-- [x] Phase 3 — Synthetic user interactions and SVD-based collaborative filtering.
-- [x] Phase 4 — FAISS audio index generation and exact vector retrieval.
-- [x] Phase 5 — Hybrid rank fusion, novelty scoring and unavailable-audio fallback.
-- [x] Phase 6 — Preliminary held-out evaluation against popularity, random and individual-model baselines.
-- [ ] Phase 7 — Repeated-split evaluation, cold-start analysis and stronger long-tail experiments.
-- [x] Phase 8 — Explore vs Similar and personalized recommendation controls in the local interface.
-- [x] Phase 9 — Local FastAPI integration and browser interface; public deployment remains pending.
-
----
-
-## Future Research Directions
-
-The next stage focuses on evaluating the system beyond conventional recommendation accuracy.
-
-Planned experiments include:
-
-- **Model comparison:** Comparing content-based, collaborative and hybrid recommendation approaches across repeated, leakage-aware splits.
-- **Implicit-feedback modelling:** Exploring Alternating Least Squares (ALS) and Bayesian Personalized Ranking (BPR).
-- **Recommendation diversity:** Measuring catalogue coverage, novelty, intra-list diversity and artist concentration.
-- **Long-tail discovery:** Evaluating exposure and ranking quality across clearly defined relative-popularity segments.
-- **Serendipitous recommendation:** Investigating the relationship between relevance and unexpectedness through controlled slider experiments.
-- **Preference modelling:** Studying how user preferences and exploration behaviour influence recommendation outcomes.
-- **Human-centered evaluation:** Exploring real-user feedback and perceived recommendation usefulness through a listening study.
-
-The broader objective is to investigate recommendation systems that do more than reproduce existing listening patterns: systems that can also facilitate meaningful, user-controlled discovery.
-
----
-
-**Project Status:** Working Research Prototype | Master's Thesis Development | 2026–Present
-
-**Author:** Pranav R Kumar
+**Author:** Pranav R Kumar  
+**Project:** Integrated M.Tech AI/ML research prototype · 2026–present
