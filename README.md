@@ -24,6 +24,20 @@ Collaborative filtering can learn useful preference patterns from interaction hi
 
 This project investigates how those signals can be combined, how recommendations change when novelty is introduced, and how users can control the balance between familiarity and discovery. It treats relevance and discovery as separate evaluation dimensions rather than assuming that a more diverse list is automatically a better one.
 
+## Why Long-Tail Music Matters
+
+Music is more than a form of entertainment or a collection of listening preferences. It can be a medium through which people explore identity, express emotions, connect with communities, and encounter cultural perspectives beyond their immediate environment.
+
+Musical preferences are often intertwined with personal identity and self-expression. The genres, sounds and artistic movements people gravitate towards can reflect aspects of their experiences, values and evolving sense of self. Music also serves an emotional purpose: listeners use it to regulate moods, revisit memories, process difficult experiences and engage with feelings that may be difficult to articulate through language.
+
+The cultural significance of music extends beyond its most commercially visible forms. Independent artists, regional scenes, underground movements and niche genres often represent distinctive aesthetics, histories and communities. Styles that receive limited mainstream exposure can still hold considerable artistic, cultural and personal meaning for the audiences who discover them. Their popularity is not necessarily a measure of their relevance or value.
+
+This makes the long-tail problem particularly interesting in music recommendation. When recommendation systems repeatedly favour already popular artists and tracks, listeners may encounter a narrower representation of the musical landscape, while less-exposed creators and specialised genres receive fewer opportunities to reach relevant audiences. Discovery, therefore, is not simply about recommending something unfamiliar; it is also about creating pathways between listeners and music they might otherwise never encounter.
+
+This project is motivated by the possibility of building recommendation systems that support more than the prediction of existing listening behaviour. It explores how musical similarity, personalised preference modelling and user-controlled exploration might help listeners move beyond familiar patterns while retaining a meaningful connection to their tastes.
+
+**The broader objective is to investigate music recommendation as a tool for cultural discovery, personal exploration and access to a wider range of musical expression.**
+
 ## Dataset and experimental data
 
 The project uses the [`fma_small`](https://github.com/mdeff/fma) subset. The full FMA metadata collection contains 106,574 tracks; the working FMA Small catalogue contains 8,000 tracks and 8 top-level genres.
